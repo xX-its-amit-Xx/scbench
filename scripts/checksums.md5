@@ -1,0 +1,18 @@
+# scBench dataset checksums (md5)
+# ---------------------------------------------------------------------------
+# We do NOT ship fabricated checksums. Fill these in after a verified download:
+#
+#   python scripts/download_data.py --dataset pancreas
+#   python scripts/download_data.py --dataset immune
+#
+# then copy the printed md5 here (and into configs/datasets.yaml). Verify with:
+#   md5sum -c scripts/checksums.md5
+#
+# The smoke dataset is GENERATED, not downloaded, so it has no fixed checksum:
+#   python scripts/make_smoke_data.py   # deterministic for a given --seed
+#
+# Format: "<md5>  <path>"  (uncomment and fill once verified)
+# ---------------------------------------------------------------------------
+
+# TODO  data/pancreas.h5ad
+# TODO  data/immune.h5ad

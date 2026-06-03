@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+cff-version: 1.2.0
+message: "If you use scBench, please cite it as below, and also cite the underlying methods and metrics you report."
+title: "scBench: a reproducible cross-ecosystem benchmark for single-cell RNA-seq integration methods"
+abstract: >-
+  scBench is an open-source, config-driven pipeline that benchmarks single-cell
+  RNA-seq batch-integration and clustering methods across the Python (Scanpy) and
+  R (Seurat) ecosystems under fixed, shared preprocessing, scoring them with
+  standard batch-mixing and bio-conservation metrics and emitting a reproducible
+  HTML report.
+type: software
+version: 0.1.0
+license: GPL-3.0-or-later
+repository-code: "https://github.com/your-org/scbench"
+authors:
+  - name: "scBench contributors"
+keywords:
+  - single-cell
+  - scRNA-seq
+  - benchmark
+  - data integration
+  - scanpy
+  - seurat
+references:
+  - type: article
+    title: "Benchmarking atlas-level data integration in single-cell genomics"
+    authors:
+      - family-names: Luecken
+        given-names: Malte D.
+    year: 2022
+    journal: "Nature Methods"
+    notes: "scIB — the metrics framework scBench builds on."

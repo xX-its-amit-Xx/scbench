@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Fast smoke configuration for CI and local sanity checks.
+#
+# Uses the synthetic dataset produced by `python scripts/make_smoke_data.py`
+# (no network). The dataset's obs columns are "batch" and "cell_type" -- these
+# MUST match the make_smoke_data.py output.
+#
+# Run it with:
+#   python scripts/make_smoke_data.py
+#   scbench run -c configs/smoke.yaml --no-download
+
+output_dir: results_smoke
+data_dir: data
+seed: 0
+
+datasets:
+  - name: smoke
+    filename: smoke.h5ad      # local file; no url -> download is a no-op
+    url: ""
+    md5: ""                   # generated data; checksum verification skipped
+    batch_key: batch
+    label_key: cell_type
+    description: Synthetic 800-cell x 500-gene dataset (3 batches, 5 cell types).
+
+# Light, fast methods. scvi is included but with a tiny epoch budget so the
+# scVI code path is still exercised cheaply if scvi-tools is installed.
+methods:
+  - unintegrated
+  - harmony
+  - bbknn
+  - scvi
+
+metrics:
+  - ari
+  - nmi
+  - silhouette
+  - ilisi
+  - kbet
+
+preprocessing:
+  n_top_genes: 500
+  n_pcs: 20
+  normalize: true
+  scale: false
+
+clustering:
+  n_neighbors: 15
+  resolution: 1.0
+  algorithm: leiden
+
+params:
+  scvi:
+    n_latent: 10
+    max_epochs: 2
+    early_stopping: false
+  harmony:
+    max_iter_harmony: 5
+  bbknn:
+    neighbors_within_batch: 3

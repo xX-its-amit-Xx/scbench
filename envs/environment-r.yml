@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# R (Seurat-stack) environment for scBench's R bridge.
+# Build with:  micromamba create -f envs/environment-r.yml
+#
+# Verified end-to-end (Seurat CCA/RPCA/SCT all run through the bridge) with the
+# versions pinned below. The Docker image (envs/Dockerfile) is the source of
+# truth for exact reproducibility.
+#
+# IMPORTANT — sceasy: sceasy is not on conda. After creating this env, install it
+# from GitHub (the Dockerfile does this automatically):
+#   micromamba run -n scbench-r Rscript -e 'remotes::install_github("cellgeni/sceasy")'
+#
+# The bridge only needs sceasy's *anndata -> Seurat* direction (it returns the
+# integrated embedding as a CSV, not a round-tripped .h5ad), so this env does NOT
+# require bioconductor-singlecellexperiment / anndata2ri. Those are also not
+# available for win-64 on bioconda; omitting them keeps the env cross-platform.
+# This env intentionally also contains python + anndata so reticulate has an
+# interpreter (with anndata) to convert against.
+name: scbench-r
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - r-base=4.5.*
+  - r-seurat=5.*          # Seurat 5 (the bridge scripts use the v5 LayerData API)
+  - r-sctransform=0.4.*
+  - r-matrix=1.7.*
+  - r-jsonlite>=1.8
+  - r-remotes=2.*
+  - r-reticulate=1.4*
+  - r-anndata=0.9.*
+  - r-hdf5r=1.3.*
+  # Python side that reticulate/sceasy convert against (kept in the same env so
+  # there is no cross-environment ABI mismatch when R loads Python).
+  - python=3.11
+  - anndata=0.12.*
+  - scanpy=1.11.*
+  - h5py=3.*

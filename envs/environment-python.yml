@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Python (Scanpy-stack) environment for scBench.
+# Build with:  micromamba create -f envs/environment-python.yml   (or conda/mamba)
+#
+# These versions are a tested, mutually compatible set actually resolved by
+# conda-forge + bioconda (verified end-to-end on the smoke benchmark). The Docker
+# image (envs/Dockerfile) remains the source of truth for exact reproducibility.
+#
+# NOTE: `scib` is not published on conda-forge/bioconda, so it is installed via
+# pip below (it builds a small extension; the conda toolchain / a system compiler
+# provides this on Linux). All scib-backed metrics have in-house fallbacks, so the
+# pipeline still runs if scib is unavailable on a given platform.
+name: scbench-py
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - python=3.11
+  - numpy=2.4.*
+  - scipy=1.17.*
+  - pandas=2.3.*
+  - scikit-learn=1.9.*
+  - anndata=0.12.*
+  - scanpy=1.11.*
+  - leidenalg=0.12.*
+  - python-igraph=1.0.*
+  - harmonypy=0.2.*
+  - python-annoy=1.17.*     # bbknn's ANN backend
+  - pynndescent>=0.5         # bbknn's alternative ANN backend
+  - scvi-tools=1.4.*
+  - matplotlib-base=3.10.*
+  - seaborn=0.13.*
+  - jinja2=3.1.*
+  - pyyaml=6.0.*
+  - psutil=7.*
+  - pytest=9.*
+  - pip
+  - pip:
+      # bbknn 1.6+ is required for scikit-learn>=1.3 compatibility (older conda
+      # bbknn imports the relocated sklearn.neighbors.DistanceMetric); it uses the
+      # conda-provided annoy/pynndescent backends above.
+      - "bbknn>=1.6"
+      - "scib>=1.1.5"
+# After creating this env, install the scBench package itself into it from the
+# repo root (a relative editable install inside this file is not portable across
+# conda front-ends / working directories, so we do it as an explicit step):
+#   micromamba run -n scbench-py pip install -e .

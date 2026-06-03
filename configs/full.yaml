@@ -1,0 +1,77 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# ===========================================================================
+# Full benchmark configuration: all methods, all metrics, real datasets.
+# ===========================================================================
+#
+# Before running, populate the dataset url/md5 (see configs/datasets.yaml and
+# scripts/download_data.py). Then:
+#   scbench download -c configs/full.yaml
+#   nextflow run workflow/main.nf -profile docker --config configs/full.yaml
+# or, all in one Python process (needs both the python and R envs available):
+#   scbench run -c configs/full.yaml
+
+output_dir: results
+data_dir: data
+seed: 0
+
+datasets:
+  - name: pancreas
+    url: ""                # see configs/datasets.yaml — fill before running
+    md5: ""
+    filename: pancreas.h5ad
+    batch_key: tech
+    label_key: celltype
+    description: Human pancreas integration task (scIB / Luecken 2022).
+  - name: immune
+    url: ""
+    md5: ""
+    filename: immune.h5ad
+    batch_key: batch
+    label_key: final_annotation
+    description: Human immune-cell integration task (scIB / Luecken 2022).
+
+methods:
+  - unintegrated      # Python / Scanpy — no-correction baseline (control)
+  - harmony           # Python / harmonypy
+  - bbknn             # Python / bbknn (graph-only)
+  - scvi              # Python / scvi-tools
+  - seurat_cca        # R / Seurat (CCA anchors)
+  - seurat_rpca       # R / Seurat (RPCA anchors)
+  - seurat_sct        # R / Seurat (SCTransform)
+
+metrics:
+  - ari               # bio-conservation
+  - nmi               # bio-conservation
+  - silhouette        # bio-conservation
+  - clisi             # bio-conservation
+  - ilisi             # batch-correction
+  - kbet              # batch-correction
+  - graph_connectivity  # batch-correction
+
+preprocessing:
+  n_top_genes: 2000
+  n_pcs: 50
+  normalize: true
+  scale: false
+
+clustering:
+  n_neighbors: 15
+  resolution: 1.0
+  algorithm: leiden
+
+params:
+  scvi:
+    n_latent: 30
+    max_epochs: 400
+    early_stopping: true
+  harmony:
+    max_iter_harmony: 10
+  seurat_cca:
+    dims: 30
+    nfeatures: 2000
+  seurat_rpca:
+    dims: 30
+    nfeatures: 2000
+  seurat_sct:
+    dims: 30
+    nfeatures: 3000

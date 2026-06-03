@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+.git
+.github
+data
+results
+results_*
+work
+.nextflow
+.nextflow.log*
+__pycache__
+*.pyc
+.pytest_cache
+.ruff_cache
+.scratch
+*.h5ad
