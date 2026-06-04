@@ -1,0 +1,90 @@
+{
+  // scBench devcontainer — GitHub Codespaces / VS Code Dev Containers
+  //
+  // Stack: micromamba (scbench-py conda env) + Java 21 + Nextflow
+  // Base image: Ubuntu 24.04 with micromamba via the official devcontainer feature.
+  "name": "scBench",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu-24.04",
+
+  "features": {
+    // micromamba — fast conda-compatible package manager
+    "ghcr.io/mamba-org/devcontainer-feature/micromamba:1": {},
+
+    // Java 21 LTS — required by Nextflow
+    "ghcr.io/devcontainers/features/java:1": {
+      "version": "21",
+      "jdkDistro": "ms"
+    },
+
+    // Common utilities (curl, git, etc.)
+    "ghcr.io/devcontainers/features/common-utils:2": {
+      "installZsh": false,
+      "upgradePackages": true
+    }
+  },
+
+  // Install environments, scbench, smoke data, and Nextflow after the
+  // container image is created. Steps run as the non-root devcontainer user.
+  "postCreateCommand": {
+    "01-py-env": "micromamba create -f envs/environment-python.yml -y",
+    "02-install-scbench": "micromamba run -n scbench-py pip install -e .",
+    "03-smoke-data": "micromamba run -n scbench-py python scripts/make_smoke_data.py",
+    "04-nextflow": "curl -s https://get.nextflow.io | bash && sudo mv nextflow /usr/local/bin/ && nextflow -version"
+    // OPTIONAL — uncomment to build the R (Seurat/SCT) env (~10 min extra):
+    // "05-r-env": "micromamba create -f envs/environment-r.yml -y && micromamba run -n scbench-r Rscript -e 'remotes::install_github(\"cellgeni/sceasy\")'",
+  },
+
+  // Initialise micromamba in every new shell and activate the Python env.
+  "postStartCommand": "micromamba shell init --shell bash --root-prefix=~/micromamba 2>/dev/null || true",
+
+  "containerEnv": {
+    // Nextflow uses this to locate project files when run from the workspace root.
+    "NXF_ANSI_LOG": "false"
+  },
+
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        // Python tooling
+        "ms-python.python",
+        "ms-python.vscode-pylance",
+        "ms-toolsai.jupyter",
+
+        // Nextflow
+        "nextflow.nextflow",
+
+        // YAML (for config files)
+        "redhat.vscode-yaml",
+
+        // R (optional — uncomment if you build the R env)
+        // "REditorSupport.r",
+
+        // Git helpers
+        "eamodio.gitlens"
+      ],
+      "settings": {
+        // Point the Python extension at the micromamba-managed env.
+        "python.defaultInterpreterPath": "/home/vscode/micromamba/envs/scbench-py/bin/python",
+        "python.terminal.activateEnvironment": false,
+
+        // Use bash as the integrated terminal.
+        "terminal.integrated.defaultProfile.linux": "bash",
+        "terminal.integrated.profiles.linux": {
+          "bash": {
+            "path": "/bin/bash",
+            "args": [
+              "--init-file",
+              "/home/vscode/micromamba/etc/profile.d/micromamba.sh"
+            ]
+          }
+        },
+
+        // Nextflow: point at the nf file in the workspace.
+        "nextflow.executable": "nextflow"
+      }
+    }
+  },
+
+  // Run as the default non-root user created by the base image.
+  "remoteUser": "vscode"
+}

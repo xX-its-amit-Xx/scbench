@@ -1,0 +1,581 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Nextflow end-to-end
+
+on:
+  push:
+    branches: [nextflow-ci]
+  workflow_dispatch:
+
+jobs:
+  nextflow-full-run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    defaults:
+      run:
+        shell: bash -el {0}   # login shell so micromamba activation persists across steps
+
+    steps:
+      # -----------------------------------------------------------------------
+      # 1. Checkout
+      # -----------------------------------------------------------------------
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # -----------------------------------------------------------------------
+      # 2. Set up micromamba + scbench-py conda environment
+      # -----------------------------------------------------------------------
+      - name: Set up Python env (micromamba / scbench-py)
+        uses: mamba-org/setup-micromamba@v1
+        with:
+          environment-file: envs/environment-python.yml
+          environment-name: scbench-py
+          cache-environment: true
+          # The login-shell default is set at the job level above, but we also
+          # list it here explicitly so the action installs the shell hook properly.
+          init-shell: bash
+
+      # -----------------------------------------------------------------------
+      # 3. Install the scbench package into the active env
+      # -----------------------------------------------------------------------
+      - name: Install scbench package (editable + test extras)
+        run: pip install -e ".[test]"
+
+      # -----------------------------------------------------------------------
+      # 4. Install Nextflow
+      # -----------------------------------------------------------------------
+      - name: Install Nextflow
+        uses: nf-core/setup-nextflow@v2
+
+      # -----------------------------------------------------------------------
+      # 5. STEP-BY-STEP CLI VERIFICATION
+      #    Run each scbench pipeline stage manually so we can pinpoint failures
+      #    before Nextflow's orchestration layer is involved.
+      # -----------------------------------------------------------------------
+
+      # 5a. Generate the synthetic smoke dataset
+      - name: "[5a] Generate smoke dataset"
+        run: |
+          echo "=== Generating synthetic smoke dataset ==="
+          python scripts/make_smoke_data.py
+
+          echo "--- Verifying data/smoke.h5ad ---"
+          if [ ! -f data/smoke.h5ad ]; then
+            echo "FAIL: data/smoke.h5ad not created by make_smoke_data.py"
+            exit 1
+          fi
+
+          python - <<'PY'
+          import anndata as ad, sys
+          adata = ad.read_h5ad("data/smoke.h5ad")
+          print(f"  shape   : {adata.shape}")
+          print(f"  obs cols: {list(adata.obs.columns)}")
+          for col in ("batch", "cell_type"):
+              if col not in adata.obs.columns:
+                  print(f"FAIL: missing obs column '{col}'")
+                  sys.exit(1)
+          print("PASS: data/smoke.h5ad is valid with correct obs columns")
+          PY
+
+      # 5b. Preprocess
+      - name: "[5b] Preprocess smoke dataset"
+        run: |
+          echo "=== Preprocessing smoke ==="
+          scbench preprocess -c configs/smoke.yaml --dataset smoke
+
+          PREPROCESSED="results_smoke/smoke/preprocessed.h5ad"
+          echo "--- Verifying $PREPROCESSED ---"
+          if [ ! -f "$PREPROCESSED" ]; then
+            echo "FAIL: $PREPROCESSED not found"
+            exit 1
+          fi
+
+          python - <<'PY'
+          import anndata as ad, sys
+          adata = ad.read_h5ad("results_smoke/smoke/preprocessed.h5ad")
+          print(f"  shape: {adata.shape}")
+          if adata.n_obs == 0 or adata.n_vars == 0:
+              print("FAIL: preprocessed.h5ad is empty")
+              sys.exit(1)
+          print("PASS: preprocessed.h5ad is valid")
+          PY
+
+      # 5c. Integrate + score each method individually
+      # unintegrated
+      - name: "[5c] Run method: unintegrated"
+        run: |
+          echo "=== Method: unintegrated ==="
+          scbench run-method -c configs/smoke.yaml --dataset smoke --method unintegrated
+          INTEGRATED="results_smoke/smoke/unintegrated/integrated.h5ad"
+          if [ ! -f "$INTEGRATED" ]; then
+            echo "FAIL: $INTEGRATED not found"
+            exit 1
+          fi
+          python -c "import anndata as ad; ad.read_h5ad('$INTEGRATED'); print('PASS: unintegrated/integrated.h5ad readable')"
+
+      - name: "[5c] Score method: unintegrated"
+        run: |
+          echo "=== Metrics: unintegrated ==="
+          scbench run-metrics -c configs/smoke.yaml --dataset smoke --method unintegrated
+          METRICS="results_smoke/smoke/unintegrated/metrics.json"
+          if [ ! -f "$METRICS" ]; then
+            echo "FAIL: $METRICS not found"
+            exit 1
+          fi
+          python - <<'PY'
+          import json, sys
+          with open("results_smoke/smoke/unintegrated/metrics.json") as f:
+              d = json.load(f)
+          print(f"  metrics.json: {d}")
+          if d.get("status") != "ok":
+              print(f"FAIL: status is '{d.get('status')}', expected 'ok'")
+              sys.exit(1)
+          print("PASS: unintegrated metrics.json status=ok")
+          PY
+
+      # harmony
+      - name: "[5c] Run method: harmony"
+        run: |
+          echo "=== Method: harmony ==="
+          scbench run-method -c configs/smoke.yaml --dataset smoke --method harmony
+          INTEGRATED="results_smoke/smoke/harmony/integrated.h5ad"
+          if [ ! -f "$INTEGRATED" ]; then
+            echo "FAIL: $INTEGRATED not found"
+            exit 1
+          fi
+          python -c "import anndata as ad; ad.read_h5ad('$INTEGRATED'); print('PASS: harmony/integrated.h5ad readable')"
+
+      - name: "[5c] Score method: harmony"
+        run: |
+          echo "=== Metrics: harmony ==="
+          scbench run-metrics -c configs/smoke.yaml --dataset smoke --method harmony
+          METRICS="results_smoke/smoke/harmony/metrics.json"
+          if [ ! -f "$METRICS" ]; then
+            echo "FAIL: $METRICS not found"
+            exit 1
+          fi
+          python - <<'PY'
+          import json, sys
+          with open("results_smoke/smoke/harmony/metrics.json") as f:
+              d = json.load(f)
+          print(f"  metrics.json: {d}")
+          if d.get("status") != "ok":
+              print(f"FAIL: status is '{d.get('status')}', expected 'ok'")
+              sys.exit(1)
+          print("PASS: harmony metrics.json status=ok")
+          PY
+
+      # bbknn
+      - name: "[5c] Run method: bbknn"
+        run: |
+          echo "=== Method: bbknn ==="
+          scbench run-method -c configs/smoke.yaml --dataset smoke --method bbknn
+          INTEGRATED="results_smoke/smoke/bbknn/integrated.h5ad"
+          if [ ! -f "$INTEGRATED" ]; then
+            echo "FAIL: $INTEGRATED not found"
+            exit 1
+          fi
+          python -c "import anndata as ad; ad.read_h5ad('$INTEGRATED'); print('PASS: bbknn/integrated.h5ad readable')"
+
+      - name: "[5c] Score method: bbknn"
+        run: |
+          echo "=== Metrics: bbknn ==="
+          scbench run-metrics -c configs/smoke.yaml --dataset smoke --method bbknn
+          METRICS="results_smoke/smoke/bbknn/metrics.json"
+          if [ ! -f "$METRICS" ]; then
+            echo "FAIL: $METRICS not found"
+            exit 1
+          fi
+          python - <<'PY'
+          import json, sys
+          with open("results_smoke/smoke/bbknn/metrics.json") as f:
+              d = json.load(f)
+          print(f"  metrics.json: {d}")
+          if d.get("status") != "ok":
+              print(f"FAIL: status is '{d.get('status')}', expected 'ok'")
+              sys.exit(1)
+          print("PASS: bbknn metrics.json status=ok")
+          PY
+
+      # scvi (max_epochs=2 from smoke.yaml, so this is fast)
+      - name: "[5c] Run method: scvi"
+        run: |
+          echo "=== Method: scvi ==="
+          scbench run-method -c configs/smoke.yaml --dataset smoke --method scvi
+          INTEGRATED="results_smoke/smoke/scvi/integrated.h5ad"
+          if [ ! -f "$INTEGRATED" ]; then
+            echo "FAIL: $INTEGRATED not found"
+            exit 1
+          fi
+          python -c "import anndata as ad; ad.read_h5ad('$INTEGRATED'); print('PASS: scvi/integrated.h5ad readable')"
+
+      - name: "[5c] Score method: scvi"
+        run: |
+          echo "=== Metrics: scvi ==="
+          scbench run-metrics -c configs/smoke.yaml --dataset smoke --method scvi
+          METRICS="results_smoke/smoke/scvi/metrics.json"
+          if [ ! -f "$METRICS" ]; then
+            echo "FAIL: $METRICS not found"
+            exit 1
+          fi
+          python - <<'PY'
+          import json, sys
+          with open("results_smoke/smoke/scvi/metrics.json") as f:
+              d = json.load(f)
+          print(f"  metrics.json: {d}")
+          if d.get("status") != "ok":
+              print(f"FAIL: status is '{d.get('status')}', expected 'ok'")
+              sys.exit(1)
+          print("PASS: scvi metrics.json status=ok")
+          PY
+
+      # 5d. Aggregate
+      - name: "[5d] Aggregate metrics -> results.csv"
+        run: |
+          echo "=== Aggregating metrics ==="
+          scbench aggregate -c configs/smoke.yaml
+
+          CSV="results_smoke/results.csv"
+          if [ ! -f "$CSV" ]; then
+            echo "FAIL: $CSV not found"
+            exit 1
+          fi
+
+          python - <<'PY'
+          import pandas as pd, sys
+          df = pd.read_csv("results_smoke/results.csv")
+          print(f"  results.csv shape: {df.shape}")
+          print(df.to_string(index=False))
+          if len(df) == 0:
+              print("FAIL: results.csv has 0 rows")
+              sys.exit(1)
+          expected_methods = {"unintegrated", "harmony", "bbknn", "scvi"}
+          found_methods = set(df["method"].unique())
+          missing = expected_methods - found_methods
+          if missing:
+              print(f"FAIL: methods missing from results.csv: {missing}")
+              sys.exit(1)
+          print(f"PASS: results.csv has {len(df)} rows; all methods present: {found_methods}")
+          PY
+
+      # 5e. Report
+      - name: "[5e] Build HTML report"
+        run: |
+          echo "=== Building report ==="
+          scbench report -c configs/smoke.yaml
+
+          REPORT="results_smoke/report.html"
+          if [ ! -f "$REPORT" ]; then
+            echo "FAIL: $REPORT not found"
+            exit 1
+          fi
+
+          SIZE=$(stat -c%s "$REPORT")
+          echo "  report.html size: ${SIZE} bytes"
+          if [ "$SIZE" -lt 102400 ]; then
+            echo "FAIL: report.html is ${SIZE} bytes (< 100 KB); embedded figures may be missing"
+            exit 1
+          fi
+          echo "PASS: report.html exists and is ${SIZE} bytes (>= 100 KB)"
+
+      # Print final pivot table from the CLI stage
+      - name: "[5] Print results pivot table (CLI stage)"
+        run: |
+          python - <<'PY'
+          import pandas as pd
+          df = pd.read_csv("results_smoke/results.csv")
+          pivot = df.pivot_table(index="method", columns="metric", values="value", aggfunc="first")
+          print("\n=== CLI-stage results pivot table ===")
+          print(pivot.to_string())
+          PY
+
+      # -----------------------------------------------------------------------
+      # 6. NEXTFLOW RUN
+      #    Clean previous CLI-stage outputs so Nextflow writes fresh results.
+      #    Use '|| true' so we always capture the log; exit code checked manually.
+      # -----------------------------------------------------------------------
+      - name: "[6] Clean CLI-stage outputs before Nextflow run"
+        run: |
+          echo "Removing results_smoke/ so Nextflow writes fresh outputs"
+          rm -rf results_smoke/
+          # Keep data/smoke.h5ad so the Nextflow PREPROCESS process can find it
+          # (the pipeline checks for data/smoke.h5ad before calling make_smoke_data.py).
+          echo "data/smoke.h5ad retained: $(ls -lh data/smoke.h5ad)"
+
+      - name: "[6] Run Nextflow pipeline (test profile)"
+        run: |
+          set +e   # don't abort; we capture the exit code manually
+          nextflow run workflow/main.nf \
+            -profile test \
+            -ansi-log false \
+            2>&1 | tee nextflow.log
+          NF_EXIT=${PIPESTATUS[0]}
+          set -e
+          echo "Nextflow exit code: $NF_EXIT"
+          echo "NF_EXIT=$NF_EXIT" >> "$GITHUB_ENV"
+
+      - name: "[6] Assert Nextflow exit code"
+        run: |
+          if [ "$NF_EXIT" != "0" ]; then
+            echo "=== NEXTFLOW FAILED (exit $NF_EXIT) — full log follows ==="
+            cat nextflow.log
+            exit 1
+          fi
+          echo "PASS: Nextflow exited 0"
+
+      # -----------------------------------------------------------------------
+      # 7. NEXTFLOW OUTPUT VERIFICATION
+      #    For each expected output: check existence, print log + fail if missing.
+      # -----------------------------------------------------------------------
+      - name: "[7a] Verify preprocessed.h5ad"
+        run: |
+          FILE="results_smoke/smoke/preprocessed.h5ad"
+          if [ ! -f "$FILE" ]; then
+            echo "FAIL: $FILE not found after Nextflow run"
+            echo "=== nextflow.log ==="
+            cat nextflow.log
+            exit 1
+          fi
+          python - <<'PY'
+          import anndata as ad
+          adata = ad.read_h5ad("results_smoke/smoke/preprocessed.h5ad")
+          print(f"PASS: results_smoke/smoke/preprocessed.h5ad — shape {adata.shape}")
+          PY
+
+      - name: "[7b] Verify per-method outputs (unintegrated)"
+        run: |
+          for FILE in \
+            results_smoke/smoke/unintegrated/integrated.h5ad \
+            results_smoke/smoke/unintegrated/metrics.json; do
+            if [ ! -f "$FILE" ]; then
+              echo "FAIL: $FILE not found after Nextflow run"
+              cat nextflow.log
+              exit 1
+            fi
+            echo "PASS: $FILE exists"
+          done
+
+      - name: "[7b] Verify per-method outputs (harmony)"
+        run: |
+          for FILE in \
+            results_smoke/smoke/harmony/integrated.h5ad \
+            results_smoke/smoke/harmony/metrics.json; do
+            if [ ! -f "$FILE" ]; then
+              echo "FAIL: $FILE not found after Nextflow run"
+              cat nextflow.log
+              exit 1
+            fi
+            echo "PASS: $FILE exists"
+          done
+
+      - name: "[7b] Verify per-method outputs (bbknn)"
+        run: |
+          for FILE in \
+            results_smoke/smoke/bbknn/integrated.h5ad \
+            results_smoke/smoke/bbknn/metrics.json; do
+            if [ ! -f "$FILE" ]; then
+              echo "FAIL: $FILE not found after Nextflow run"
+              cat nextflow.log
+              exit 1
+            fi
+            echo "PASS: $FILE exists"
+          done
+
+      - name: "[7b] Verify per-method outputs (scvi)"
+        run: |
+          for FILE in \
+            results_smoke/smoke/scvi/integrated.h5ad \
+            results_smoke/smoke/scvi/metrics.json; do
+            if [ ! -f "$FILE" ]; then
+              echo "FAIL: $FILE not found after Nextflow run"
+              cat nextflow.log
+              exit 1
+            fi
+            echo "PASS: $FILE exists"
+          done
+
+      - name: "[7c] Print results.csv from Nextflow run"
+        run: |
+          CSV="results_smoke/results.csv"
+          if [ ! -f "$CSV" ]; then
+            echo "FAIL: $CSV not found after Nextflow run"
+            cat nextflow.log
+            exit 1
+          fi
+          echo "=== results_smoke/results.csv ==="
+          python - <<'PY'
+          import pandas as pd
+          df = pd.read_csv("results_smoke/results.csv")
+          print(df.to_string(index=False))
+          PY
+
+      - name: "[7d] Verify report.html size"
+        run: |
+          REPORT="results_smoke/report.html"
+          if [ ! -f "$REPORT" ]; then
+            echo "FAIL: $REPORT not found after Nextflow run"
+            cat nextflow.log
+            exit 1
+          fi
+          SIZE=$(stat -c%s "$REPORT")
+          echo "  report.html size: ${SIZE} bytes"
+          if [ "$SIZE" -lt 102400 ]; then
+            echo "FAIL: report.html is ${SIZE} bytes (< 100 KB); may be missing embedded figures"
+            exit 1
+          fi
+          echo "PASS: report.html is ${SIZE} bytes (>= 100 KB)"
+
+      - name: "[7e] List plots directory"
+        run: |
+          PLOTS_DIR="results_smoke/plots"
+          if [ ! -d "$PLOTS_DIR" ]; then
+            echo "WARNING: $PLOTS_DIR directory not found — report may not have generated plots"
+          else
+            echo "=== PNG files in $PLOTS_DIR ==="
+            ls -lh "$PLOTS_DIR"/*.png 2>/dev/null || echo "(no .png files found)"
+          fi
+
+      # -----------------------------------------------------------------------
+      # 8. METRICS SANITY CHECK
+      # -----------------------------------------------------------------------
+      - name: "[8] Metrics sanity check (integration improves iLISI; unintegrated has best ARI)"
+        run: |
+          python - <<'PY'
+          import pandas as pd, sys
+
+          df = pd.read_csv("results_smoke/results.csv")
+          print("\n=== Full results (Nextflow run) ===")
+          print(df.to_string(index=False))
+
+          # ---- Status check -------------------------------------------------
+          bad_status = df[df["status"] != "ok"]
+          if len(bad_status) > 0:
+              print(f"\nFAIL: {len(bad_status)} rows have status != 'ok':")
+              print(bad_status.to_string(index=False))
+              sys.exit(1)
+          print(f"\nPASS: all {len(df)} rows have status=ok")
+
+          # ---- Pivot table --------------------------------------------------
+          pivot = df.pivot_table(index="method", columns="metric", values="value", aggfunc="first")
+          print("\n=== Pivot table (method x metric) ===")
+          print(pivot.to_string())
+
+          # ---- iLISI assertion: integration methods should beat unintegrated -
+          if "ilisi" in pivot.columns:
+              unint_ilisi = pivot.loc["unintegrated", "ilisi"] if "unintegrated" in pivot.index else None
+              if unint_ilisi is not None:
+                  integration_methods = [m for m in pivot.index if m != "unintegrated"]
+                  better = [m for m in integration_methods if pivot.loc[m, "ilisi"] > unint_ilisi]
+                  if len(better) == 0:
+                      print(
+                          f"\nFAIL: No integration method has higher iLISI than unintegrated "
+                          f"({unint_ilisi:.4f}). Check that methods are running correctly."
+                      )
+                      sys.exit(1)
+                  print(f"\nPASS: iLISI — {len(better)}/{len(integration_methods)} integration "
+                        f"methods beat unintegrated ({unint_ilisi:.4f}): {better}")
+              else:
+                  print("\nWARN: 'unintegrated' not found in pivot; skipping iLISI assertion")
+          else:
+              print("\nWARN: 'ilisi' metric not in results; skipping iLISI assertion")
+
+          # ---- ARI assertion: unintegrated has the best ARI (it's the baseline)
+          # Unintegrated keeps original cluster structure -> highest bio-conservation ARI.
+          if "ari" in pivot.columns and "unintegrated" in pivot.index:
+              unint_ari = pivot.loc["unintegrated", "ari"]
+              integration_methods = [m for m in pivot.index if m != "unintegrated"]
+              worse_ari = [m for m in integration_methods if pivot.loc[m, "ari"] > unint_ari]
+              if len(worse_ari) > 0:
+                  print(
+                      f"\nWARN: These integration methods have HIGHER ARI than unintegrated "
+                      f"({unint_ari:.4f}): {worse_ari}. "
+                      "This can happen on tiny synthetic data; investigate if it persists."
+                  )
+                  # Warn rather than fail — tiny smoke datasets can flip the ordering.
+              else:
+                  print(f"\nPASS: ARI — unintegrated ({unint_ari:.4f}) has the highest ARI "
+                        "(expected baseline behaviour)")
+          else:
+              print("\nWARN: 'ari' metric or 'unintegrated' method not in pivot; skipping ARI assertion")
+
+          print("\nAll sanity checks passed.")
+          PY
+
+      # -----------------------------------------------------------------------
+      # 9. Upload artifacts
+      # -----------------------------------------------------------------------
+      - name: "[9] Upload artifacts"
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nextflow-e2e-results
+          path: |
+            results_smoke/results.csv
+            results_smoke/report.html
+            results_smoke/plots/
+            nextflow.log
+          if-no-files-found: warn
+
+      # -----------------------------------------------------------------------
+      # 10. GitHub step summary
+      # -----------------------------------------------------------------------
+      - name: "[10] Write GitHub step summary"
+        if: always()
+        run: |
+          {
+            echo "## scBench Nextflow end-to-end run summary"
+            echo ""
+            echo "| Check | Result |"
+            echo "|---|---|"
+
+            check_file() {
+              local label="$1" path="$2"
+              if [ -f "$path" ]; then
+                echo "| $label | PASS |"
+              else
+                echo "| $label | FAIL (missing) |"
+              fi
+            }
+
+            check_file "data/smoke.h5ad generated"                         data/smoke.h5ad
+            check_file "results_smoke/smoke/preprocessed.h5ad"             results_smoke/smoke/preprocessed.h5ad
+            check_file "results_smoke/smoke/unintegrated/integrated.h5ad"  results_smoke/smoke/unintegrated/integrated.h5ad
+            check_file "results_smoke/smoke/unintegrated/metrics.json"     results_smoke/smoke/unintegrated/metrics.json
+            check_file "results_smoke/smoke/harmony/integrated.h5ad"       results_smoke/smoke/harmony/integrated.h5ad
+            check_file "results_smoke/smoke/harmony/metrics.json"          results_smoke/smoke/harmony/metrics.json
+            check_file "results_smoke/smoke/bbknn/integrated.h5ad"         results_smoke/smoke/bbknn/integrated.h5ad
+            check_file "results_smoke/smoke/bbknn/metrics.json"            results_smoke/smoke/bbknn/metrics.json
+            check_file "results_smoke/smoke/scvi/integrated.h5ad"          results_smoke/smoke/scvi/integrated.h5ad
+            check_file "results_smoke/smoke/scvi/metrics.json"             results_smoke/smoke/scvi/metrics.json
+            check_file "results_smoke/results.csv"                         results_smoke/results.csv
+            check_file "results_smoke/report.html"                         results_smoke/report.html
+
+            echo ""
+            echo "### Nextflow exit code"
+            echo "\`\`\`"
+            echo "NF_EXIT=${NF_EXIT:-unknown}"
+            echo "\`\`\`"
+
+            if [ -f results_smoke/results.csv ]; then
+              echo ""
+              echo "### results.csv (all rows)"
+              echo "\`\`\`"
+              python - <<'PY'
+          import pandas as pd
+          df = pd.read_csv("results_smoke/results.csv")
+          print(df.to_string(index=False))
+          PY
+              echo "\`\`\`"
+
+              echo ""
+              echo "### Metric pivot table"
+              echo "\`\`\`"
+              python - <<'PY'
+          import pandas as pd
+          df = pd.read_csv("results_smoke/results.csv")
+          pivot = df.pivot_table(index="method", columns="metric", values="value", aggfunc="first")
+          print(pivot.to_string())
+          PY
+              echo "\`\`\`"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
